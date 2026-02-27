@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EdgeDetector — Prediction Market Intelligence</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        surface: { 50: '#f8fafc', 100: '#f1f5f9', 700: '#1e293b', 800: '#0f172a', 900: '#020617' },
+                        accent: { DEFAULT: '#6366f1', light: '#818cf8', dark: '#4f46e5' },
+                        profit: '#22c55e',
+                        loss: '#ef4444',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+        body { font-family: 'Inter', sans-serif; }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .glass { background: rgba(15, 23, 42, 0.7); backdrop-filter: blur(16px); border: 1px solid rgba(99, 102, 241, 0.1); }
+        .glow { box-shadow: 0 0 20px rgba(99, 102, 241, 0.15); }
+        .glow-green { box-shadow: 0 0 20px rgba(34, 197, 94, 0.15); }
+        .glow-red { box-shadow: 0 0 20px rgba(239, 68, 68, 0.15); }
+        .gradient-text { background: linear-gradient(135deg, #818cf8, #6366f1, #a78bfa); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+        .pulse-dot { animation: pulse-dot 2s infinite; }
+        @keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+        .fade-in { animation: fadeIn 0.4s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .bar { transition: width 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #0f172a; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    </style>
+</head>
+<body class="bg-surface-900 text-gray-100 min-h-screen">
+    <div id="app">
+        <!-- Top Bar -->
+        <header class="glass sticky top-0 z-50 border-b border-indigo-500/10">
+            <div class="max-w-[1600px] mx-auto px-6 py-3 flex items-center justify-between">
+                <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 bg-accent rounded-lg flex items-center justify-center">
+                        <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/>
+                        </svg>
+                    </div>
+                    <h1 class="text-xl font-bold gradient-text">EdgeDetector</h1>
+                    <span class="text-xs text-gray-500 ml-2">v0.1.0</span>
+                </div>
+                <div class="flex items-center gap-4">
+                    <div id="status" class="flex items-center gap-2 text-sm text-gray-400">
+                        <span class="pulse-dot w-2 h-2 rounded-full bg-yellow-400"></span>
+                        <span>Connecting...</span>
+                    </div>
+                    <button onclick="triggerScan()" class="px-4 py-1.5 bg-accent hover:bg-accent-dark rounded-lg text-sm font-medium transition-colors">
+                        Scan Now
+                    </button>
+                    <span id="clock" class="text-xs text-gray-500 mono"></span>
+                </div>
+            </div>
+        </header>
+
+        <main class="max-w-[1600px] mx-auto px-6 py-6 space-y-6">
+            <!-- KPI Cards Row -->
+            <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4" id="kpi-cards">
+                <div class="glass rounded-xl p-4 glow fade-in">
+                    <div class="text-xs text-gray-500 uppercase tracking-wider mb-1">Bankroll</div>
+                    <div class="text-2xl font-bold mono" id="kpi-bankroll">$0</div>
+                </div>
+                <div class="glass rounded-xl p-4 fade-in">
+                    <div class="text-xs text-gray-500 uppercase tracking-wider mb-1">Net P&L</div>
+                    <div class="text-2xl font-bold mono" id="kpi-pnl">$0</div>
+                </div>
+                <div class="glass rounded-xl p-4 fade-in">
+                    <div class="text-xs text-gray-500 uppercase tracking-wider mb-1">Open Positions</div>
+                    <div class="text-2xl font-bold mono" id="kpi-positions">0</div>
+                </div>
+                <div class="glass rounded-xl p-4 fade-in">
+                    <div class="text-xs text-gray-500 uppercase tracking-wider mb-1">Markets Tracked</div>
+                    <div class="text-2xl font-bold mono" id="kpi-markets">0</div>
+                </div>
+                <div class="glass rounded-xl p-4 fade-in">
+                    <div class="text-xs text-gray-500 uppercase tracking-wider mb-1">Arbitrage Ops</div>
+                    <div class="text-2xl font-bold mono text-profit" id="kpi-arb">0</div>
+                </div>
+                <div class="glass rounded-xl p-4 fade-in">
+                    <div class="text-xs text-gray-500 uppercase tracking-wider mb-1">Drawdown</div>
+                    <div class="text-2xl font-bold mono" id="kpi-drawdown">0%</div>
+                </div>
+            </div>
+
+            <!-- Main Grid -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <!-- Left Column: Markets -->
+                <div class="lg:col-span-2 space-y-6">
+                    <!-- Platform Tabs + Market Table -->
+                    <div class="glass rounded-xl overflow-hidden">
+                        <div class="flex items-center border-b border-gray-700/50 px-4">
+                            <button onclick="setTab('all')" class="tab-btn active px-4 py-3 text-sm font-medium border-b-2 border-transparent hover:text-white transition-colors" data-tab="all">All Platforms</button>
+                            <button onclick="setTab('polymarket')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent hover:text-white transition-colors" data-tab="polymarket">Polymarket</button>
+                            <button onclick="setTab('kalshi')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent hover:text-white transition-colors" data-tab="kalshi">Kalshi</button>
+                            <button onclick="setTab('metaculus')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent hover:text-white transition-colors" data-tab="metaculus">Metaculus</button>
+                            <button onclick="setTab('manifold')" class="tab-btn px-4 py-3 text-sm font-medium border-b-2 border-transparent hover:text-white transition-colors" data-tab="manifold">Manifold</button>
+                        </div>
+                        <div class="overflow-x-auto max-h-[420px] overflow-y-auto">
+                            <table class="w-full text-sm">
+                                <thead class="sticky top-0 bg-surface-800/95 backdrop-blur">
+                                    <tr class="text-gray-400 text-xs uppercase tracking-wider">
+                                        <th class="text-left px-4 py-2">Market</th>
+                                        <th class="text-left px-3 py-2">Platform</th>
+                                        <th class="text-right px-3 py-2">Price</th>
+                                        <th class="text-right px-3 py-2">Volume 24h</th>
+                                        <th class="text-right px-3 py-2">Liquidity</th>
+                                        <th class="text-right px-3 py-2">Traders</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="markets-table" class="divide-y divide-gray-800/50">
+                                    <tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">Waiting for data...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Arbitrage Opportunities -->
+                    <div class="glass rounded-xl overflow-hidden">
+                        <div class="px-4 py-3 border-b border-gray-700/50 flex items-center justify-between">
+                            <h2 class="font-semibold text-sm uppercase tracking-wider text-gray-300">Cross-Platform Arbitrage</h2>
+                            <span class="text-xs text-gray-500" id="arb-count">0 opportunities</span>
+                        </div>
+                        <div class="overflow-x-auto max-h-[300px] overflow-y-auto">
+                            <table class="w-full text-sm">
+                                <thead class="sticky top-0 bg-surface-800/95">
+                                    <tr class="text-gray-400 text-xs uppercase tracking-wider">
+                                        <th class="text-left px-4 py-2">Question</th>
+                                        <th class="text-left px-3 py-2">Platforms</th>
+                                        <th class="text-right px-3 py-2">Divergence</th>
+                                        <th class="text-right px-3 py-2">Arb Profit</th>
+                                        <th class="text-right px-3 py-2">Best YES</th>
+                                        <th class="text-right px-3 py-2">Best NO</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="arb-table" class="divide-y divide-gray-800/50">
+                                    <tr><td colspan="6" class="px-4 py-6 text-center text-gray-500">No arbitrage detected yet</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Right Column: Portfolio & Risk -->
+                <div class="space-y-6">
+                    <!-- Portfolio Card -->
+                    <div class="glass rounded-xl p-5">
+                        <h2 class="font-semibold text-sm uppercase tracking-wider text-gray-300 mb-4">Portfolio</h2>
+                        <div class="space-y-3">
+                            <div class="flex justify-between items-center">
+                                <span class="text-gray-400 text-sm">Deployed</span>
+                                <span class="mono text-sm" id="port-deployed">$0</span>
+                            </div>
+                            <div class="w-full bg-gray-800 rounded-full h-2">
+                                <div class="bg-accent h-2 rounded-full bar" id="port-deployed-bar" style="width: 0%"></div>
+                            </div>
+                            <div class="flex justify-between items-center">
+                                <span class="text-gray-400 text-sm">Available</span>
+                                <span class="mono text-sm" id="port-available">$0</span>
+                            </div>
+                            <div class="border-t border-gray-700/50 pt-3 mt-3">
+                                <div class="flex justify-between items-center mb-2">
+                                    <span class="text-gray-400 text-sm">Unrealized P&L</span>
+                                    <span class="mono text-sm" id="port-unrealized">$0</span>
+                                </div>
+                                <div class="flex justify-between items-center mb-2">
+                                    <span class="text-gray-400 text-sm">Realized P&L</span>
+                                    <span class="mono text-sm" id="port-realized">$0</span>
+                                </div>
+                                <div class="flex justify-between items-center mb-2">
+                                    <span class="text-gray-400 text-sm">Fees</span>
+                                    <span class="mono text-sm text-gray-500" id="port-fees">$0</span>
+                                </div>
+                            </div>
+                            <div class="border-t border-gray-700/50 pt-3">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-gray-300 font-medium text-sm">Diversification</span>
+                                    <span class="mono text-sm" id="port-div">0.00</span>
+                                </div>
+                                <div class="w-full bg-gray-800 rounded-full h-2 mt-2">
+                                    <div class="bg-emerald-500 h-2 rounded-full bar" id="port-div-bar" style="width: 0%"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Risk Exposure -->
+                    <div class="glass rounded-xl p-5">
+                        <h2 class="font-semibold text-sm uppercase tracking-wider text-gray-300 mb-4">Risk Exposure</h2>
+                        <div id="domain-exposure" class="space-y-2 text-sm">
+                            <p class="text-gray-500">No exposure data</p>
+                        </div>
+                        <div class="border-t border-gray-700/50 mt-4 pt-4">
+                            <h3 class="text-xs text-gray-500 uppercase tracking-wider mb-2">Platform Exposure</h3>
+                            <div id="platform-exposure" class="space-y-2 text-sm">
+                                <p class="text-gray-500">No exposure data</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Calibration Card -->
+                    <div class="glass rounded-xl p-5">
+                        <h2 class="font-semibold text-sm uppercase tracking-wider text-gray-300 mb-4">Calibration</h2>
+                        <div id="calibration-data" class="space-y-3 text-sm">
+                            <p class="text-gray-500">No calibration data yet</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Bottom Row: Positions + Signals -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Open Positions -->
+                <div class="glass rounded-xl overflow-hidden">
+                    <div class="px-4 py-3 border-b border-gray-700/50">
+                        <h2 class="font-semibold text-sm uppercase tracking-wider text-gray-300">Open Positions</h2>
+                    </div>
+                    <div class="overflow-x-auto max-h-[280px] overflow-y-auto">
+                        <table class="w-full text-sm">
+                            <thead class="sticky top-0 bg-surface-800/95">
+                                <tr class="text-gray-400 text-xs uppercase tracking-wider">
+                                    <th class="text-left px-4 py-2">Market</th>
+                                    <th class="text-left px-3 py-2">Side</th>
+                                    <th class="text-right px-3 py-2">Entry</th>
+                                    <th class="text-right px-3 py-2">Current</th>
+                                    <th class="text-right px-3 py-2">P&L</th>
+                                </tr>
+                            </thead>
+                            <tbody id="positions-table" class="divide-y divide-gray-800/50">
+                                <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500">No open positions</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Market Signals -->
+                <div class="glass rounded-xl overflow-hidden">
+                    <div class="px-4 py-3 border-b border-gray-700/50 flex items-center gap-3">
+                        <h2 class="font-semibold text-sm uppercase tracking-wider text-gray-300">Live Signals</h2>
+                        <div class="flex gap-2">
+                            <span class="px-2 py-0.5 bg-amber-500/10 text-amber-400 text-xs rounded-full" id="mover-count">0 movers</span>
+                            <span class="px-2 py-0.5 bg-rose-500/10 text-rose-400 text-xs rounded-full" id="spike-count">0 spikes</span>
+                        </div>
+                    </div>
+                    <div class="p-4 max-h-[280px] overflow-y-auto space-y-2" id="signals-feed">
+                        <p class="text-gray-500 text-sm text-center py-4">Waiting for signals...</p>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Footer -->
+        <footer class="max-w-[1600px] mx-auto px-6 py-4 text-center text-xs text-gray-600">
+            EdgeDetector v0.1.0 &mdash; Universal Prediction Market Edge Detection Framework
+        </footer>
+    </div>
+
+    <script>
+        // State
+        let currentTab = 'all';
+        let dashData = null;
+        let ws = null;
+
+        // Clock
+        setInterval(() => {
+            document.getElementById('clock').textContent = new Date().toISOString().slice(0, 19) + ' UTC';
+        }, 1000);
+
+        // Format helpers
+        const fmt = (n, d=2) => n != null ? Number(n).toFixed(d) : '—';
+        const fmtUsd = (n) => n != null ? '$' + Number(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2}) : '—';
+        const fmtPnl = (n) => n != null ? (n >= 0 ? '+' : '') + fmtUsd(n) : '—';
+        const fmtPct = (n) => n != null ? (n * 100).toFixed(1) + '%' : '—';
+        const pnlClass = (n) => n >= 0 ? 'text-profit' : 'text-loss';
+        const truncate = (s, n=50) => s && s.length > n ? s.slice(0, n) + '...' : (s || '');
+
+        const platformColors = {
+            polymarket: 'bg-indigo-500/20 text-indigo-300',
+            kalshi: 'bg-emerald-500/20 text-emerald-300',
+            metaculus: 'bg-amber-500/20 text-amber-300',
+            manifold: 'bg-rose-500/20 text-rose-300',
+        };
+
+        const platformBadge = (p) => `<span class="px-2 py-0.5 rounded-full text-xs ${platformColors[p] || 'bg-gray-600 text-gray-300'}">${p}</span>`;
+
+        // Tab switching
+        function setTab(tab) {
+            currentTab = tab;
+            document.querySelectorAll('.tab-btn').forEach(b => {
+                const isActive = b.dataset.tab === tab;
+                b.classList.toggle('border-accent', isActive);
+                b.classList.toggle('text-white', isActive);
+                b.classList.toggle('text-gray-500', !isActive);
+            });
+            if (dashData) renderMarkets(dashData.markets);
+        }
+
+        // Render functions
+        function renderKPIs(data) {
+            const p = data.portfolio || {};
+            const totalMarkets = Object.values(data.markets || {}).reduce((sum, v) => sum + (v.count || 0), 0);
+            const arbCount = (data.matches || []).filter(m => m.arbitrage > 0.001).length;
+
+            document.getElementById('kpi-bankroll').textContent = fmtUsd(p.bankroll);
+            const pnlEl = document.getElementById('kpi-pnl');
+            pnlEl.textContent = fmtPnl(p.net_pnl);
+            pnlEl.className = `text-2xl font-bold mono ${pnlClass(p.net_pnl)}`;
+            document.getElementById('kpi-positions').textContent = p.positions || 0;
+            document.getElementById('kpi-markets').textContent = totalMarkets;
+            document.getElementById('kpi-arb').textContent = arbCount;
+
+            const ddEl = document.getElementById('kpi-drawdown');
+            ddEl.textContent = fmtPct(p.drawdown);
+            ddEl.className = `text-2xl font-bold mono ${p.drawdown_breached ? 'text-loss' : p.drawdown > 0.1 ? 'text-amber-400' : 'text-gray-300'}`;
+        }
+
+        function renderMarkets(markets) {
+            const tbody = document.getElementById('markets-table');
+            let allMarkets = [];
+            for (const [platform, info] of Object.entries(markets || {})) {
+                if (currentTab !== 'all' && platform !== currentTab) continue;
+                for (const m of (info.markets || [])) {
+                    allMarkets.push({...m, platform});
+                }
+            }
+            allMarkets.sort((a, b) => (b.volume_24h || 0) - (a.volume_24h || 0));
+            allMarkets = allMarkets.slice(0, 100);
+
+            if (!allMarkets.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">No markets loaded yet. Click "Scan Now" to fetch data.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = allMarkets.map(m => `
+                <tr class="hover:bg-gray-800/30 transition-colors cursor-default">
+                    <td class="px-4 py-2.5 max-w-[350px]">
+                        <a href="${m.url || '#'}" target="_blank" class="hover:text-accent transition-colors">${truncate(m.title, 60)}</a>
+                    </td>
+                    <td class="px-3 py-2.5">${platformBadge(m.platform)}</td>
+                    <td class="px-3 py-2.5 text-right mono font-medium">${fmt(m.yes_price, 4)}</td>
+                    <td class="px-3 py-2.5 text-right mono text-gray-400">${m.volume_24h > 0 ? fmtUsd(m.volume_24h) : '—'}</td>
+                    <td class="px-3 py-2.5 text-right mono text-gray-400">${m.liquidity > 0 ? fmtUsd(m.liquidity) : '—'}</td>
+                    <td class="px-3 py-2.5 text-right mono text-gray-500">${m.num_traders || '—'}</td>
+                </tr>
+            `).join('');
+        }
+
+        function renderArbitrage(matches) {
+            const arbs = (matches || []).filter(m => m.arbitrage > 0.001);
+            document.getElementById('arb-count').textContent = `${arbs.length} opportunities`;
+            const tbody = document.getElementById('arb-table');
+            if (!arbs.length) {
+                tbody.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-center text-gray-500">No arbitrage detected yet</td></tr>';
+                return;
+            }
+            tbody.innerHTML = arbs.map(m => `
+                <tr class="hover:bg-gray-800/30">
+                    <td class="px-4 py-2.5 max-w-[280px]">${truncate(m.question, 50)}</td>
+                    <td class="px-3 py-2.5">${(m.platforms || []).map(platformBadge).join(' ')}</td>
+                    <td class="px-3 py-2.5 text-right mono text-amber-400">${fmt(m.divergence, 4)}</td>
+                    <td class="px-3 py-2.5 text-right mono text-profit font-medium">${fmt(m.arbitrage, 4)}</td>
+                    <td class="px-3 py-2.5 text-right mono">${m.best_yes ? fmt(m.best_yes.price, 4) : '—'} <span class="text-gray-500 text-xs">${m.best_yes?.platform || ''}</span></td>
+                    <td class="px-3 py-2.5 text-right mono">${m.best_no ? fmt(m.best_no.price, 4) : '—'} <span class="text-gray-500 text-xs">${m.best_no?.platform || ''}</span></td>
+                </tr>
+            `).join('');
+        }
+
+        function renderPortfolio(p) {
+            if (!p) return;
+            document.getElementById('port-deployed').textContent = fmtUsd(p.deployed);
+            document.getElementById('port-available').textContent = fmtUsd(p.available);
+            const deployedPct = p.bankroll > 0 ? (p.deployed / p.bankroll * 100) : 0;
+            document.getElementById('port-deployed-bar').style.width = deployedPct + '%';
+
+            const urEl = document.getElementById('port-unrealized');
+            urEl.textContent = fmtPnl(p.unrealized_pnl);
+            urEl.className = `mono text-sm ${pnlClass(p.unrealized_pnl)}`;
+
+            const rlEl = document.getElementById('port-realized');
+            rlEl.textContent = fmtPnl(p.realized_pnl);
+            rlEl.className = `mono text-sm ${pnlClass(p.realized_pnl)}`;
+
+            document.getElementById('port-fees').textContent = fmtUsd(p.fees);
+            document.getElementById('port-div').textContent = fmt(p.diversification);
+            document.getElementById('port-div-bar').style.width = (p.diversification * 100) + '%';
+        }
+
+        function renderExposure(p) {
+            const domainDiv = document.getElementById('domain-exposure');
+            const domainExp = p?.domain_exposure || {};
+            if (Object.keys(domainExp).length === 0) {
+                domainDiv.innerHTML = '<p class="text-gray-500">No domain exposure</p>';
+            } else {
+                const total = Object.values(domainExp).reduce((a, b) => a + b, 0) || 1;
+                domainDiv.innerHTML = Object.entries(domainExp)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([k, v]) => {
+                        const pct = (v / total * 100);
+                        return `
+                            <div>
+                                <div class="flex justify-between text-xs mb-1">
+                                    <span class="text-gray-400">${k}</span>
+                                    <span class="mono">${fmtUsd(v)} (${pct.toFixed(0)}%)</span>
+                                </div>
+                                <div class="w-full bg-gray-800 rounded-full h-1.5">
+                                    <div class="bg-accent/70 h-1.5 rounded-full bar" style="width: ${pct}%"></div>
+                                </div>
+                            </div>`;
+                    }).join('');
+            }
+
+            const platDiv = document.getElementById('platform-exposure');
+            const platExp = p?.platform_exposure || {};
+            if (Object.keys(platExp).length === 0) {
+                platDiv.innerHTML = '<p class="text-gray-500">No platform exposure</p>';
+            } else {
+                const total = Object.values(platExp).reduce((a, b) => a + b, 0) || 1;
+                platDiv.innerHTML = Object.entries(platExp)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([k, v]) => {
+                        const pct = (v / total * 100);
+                        return `
+                            <div class="flex justify-between items-center">
+                                ${platformBadge(k)}
+                                <span class="mono text-xs">${fmtUsd(v)} (${pct.toFixed(0)}%)</span>
+                            </div>`;
+                    }).join('');
+            }
+        }
+
+        function renderPositions(positions) {
+            const tbody = document.getElementById('positions-table');
+            if (!positions || !positions.length) {
+                tbody.innerHTML = '<tr><td colspan="5" class="px-4 py-6 text-center text-gray-500">No open positions</td></tr>';
+                return;
+            }
+            tbody.innerHTML = positions.map(p => `
+                <tr class="hover:bg-gray-800/30">
+                    <td class="px-4 py-2.5">${truncate(p.title, 40)} ${platformBadge(p.platform)}</td>
+                    <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded text-xs ${p.side === 'yes' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}">${p.side.toUpperCase()}</span></td>
+                    <td class="px-3 py-2.5 text-right mono">${fmt(p.entry, 4)}</td>
+                    <td class="px-3 py-2.5 text-right mono">${fmt(p.current, 4)}</td>
+                    <td class="px-3 py-2.5 text-right mono font-medium ${pnlClass(p.pnl)}">${fmtPnl(p.pnl)}</td>
+                </tr>
+            `).join('');
+        }
+
+        function renderSignals(signals) {
+            const feed = document.getElementById('signals-feed');
+            const movers = signals?.price_movers || [];
+            const spikes = signals?.volume_spikes || [];
+
+            document.getElementById('mover-count').textContent = `${movers.length} movers`;
+            document.getElementById('spike-count').textContent = `${spikes.length} spikes`;
+
+            if (!movers.length && !spikes.length) {
+                feed.innerHTML = '<p class="text-gray-500 text-sm text-center py-4">No signals detected yet</p>';
+                return;
+            }
+
+            let html = '';
+            for (const m of movers.slice(0, 10)) {
+                const dir = m.price_change > 0 ? 'up' : 'down';
+                const icon = dir === 'up' ? '&#9650;' : '&#9660;';
+                const color = dir === 'up' ? 'text-profit' : 'text-loss';
+                html += `
+                    <div class="flex items-center gap-3 p-2 rounded-lg bg-gray-800/30">
+                        <span class="${color} text-lg">${icon}</span>
+                        <div class="flex-1 min-w-0">
+                            <div class="text-sm truncate">${m.platform_id || m.market_key}</div>
+                            <div class="text-xs text-gray-500">${m.platform}</div>
+                        </div>
+                        <div class="text-right">
+                            <div class="mono text-sm ${color}">${m.price_change > 0 ? '+' : ''}${fmt(m.price_change, 4)}</div>
+                            <div class="text-xs text-gray-500">Price move</div>
+                        </div>
+                    </div>`;
+            }
+            for (const s of spikes.slice(0, 10)) {
+                html += `
+                    <div class="flex items-center gap-3 p-2 rounded-lg bg-gray-800/30">
+                        <span class="text-amber-400 text-lg">&#9733;</span>
+                        <div class="flex-1 min-w-0">
+                            <div class="text-sm truncate">${s.platform_id || s.market_key}</div>
+                            <div class="text-xs text-gray-500">${s.platform} &mdash; volume spike</div>
+                        </div>
+                        <div class="text-right">
+                            <div class="mono text-sm text-amber-400">${fmt(s.spike_ratio, 1)}x</div>
+                            <div class="text-xs text-gray-500">vs avg</div>
+                        </div>
+                    </div>`;
+            }
+            feed.innerHTML = html;
+        }
+
+        function renderCalibration(calData) {
+            const div = document.getElementById('calibration-data');
+            if (!calData || !calData.length) {
+                div.innerHTML = '<p class="text-gray-500">No calibration data yet. Record predictions to track accuracy.</p>';
+                return;
+            }
+            div.innerHTML = calData.map(c => `
+                <div class="flex justify-between items-center p-2 rounded-lg bg-gray-800/30">
+                    <div>
+                        <div class="text-sm font-medium">${c.domain}</div>
+                        <div class="text-xs text-gray-500">${c.model} &mdash; ${c.predictions} predictions</div>
+                    </div>
+                    <div class="text-right">
+                        <div class="mono text-sm ${c.brier < 0.25 ? 'text-profit' : c.brier < 0.35 ? 'text-amber-400' : 'text-loss'}">${fmt(c.brier, 4)}</div>
+                        <div class="text-xs text-gray-500">Brier</div>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // Full render
+        function render(data) {
+            dashData = data;
+            renderKPIs(data);
+            renderMarkets(data.markets);
+            renderArbitrage(data.matches);
+            renderPortfolio(data.portfolio);
+            renderExposure(data.portfolio);
+            renderPositions(data.positions);
+            renderSignals(data.signals);
+            renderCalibration(data.calibration);
+        }
+
+        // WebSocket connection
+        function connectWS() {
+            const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+            ws = new WebSocket(`${protocol}//${location.host}/ws`);
+            const statusEl = document.getElementById('status');
+
+            ws.onopen = () => {
+                statusEl.innerHTML = '<span class="pulse-dot w-2 h-2 rounded-full bg-profit"></span><span>Connected</span>';
+            };
+            ws.onmessage = (e) => {
+                try {
+                    const data = JSON.parse(e.data);
+                    render(data);
+                } catch (err) {
+                    console.error('Parse error:', err);
+                }
+            };
+            ws.onclose = () => {
+                statusEl.innerHTML = '<span class="w-2 h-2 rounded-full bg-gray-500"></span><span>Disconnected</span>';
+                setTimeout(connectWS, 3000);
+            };
+            ws.onerror = () => {
+                ws.close();
+            };
+        }
+
+        // Trigger manual scan
+        async function triggerScan() {
+            try {
+                const resp = await fetch('/api/scan', {method: 'POST'});
+                const data = await resp.json();
+                console.log('Scan result:', data);
+                // Dashboard will update via websocket
+            } catch (err) {
+                console.error('Scan error:', err);
+            }
+        }
+
+        // Initial load
+        async function init() {
+            connectWS();
+            // Also fetch via REST as fallback
+            try {
+                const resp = await fetch('/api/dashboard');
+                const data = await resp.json();
+                render(data);
+            } catch (e) {
+                console.log('Initial fetch pending, waiting for WS...');
+            }
+            setTab('all');
+        }
+
+        init();
+    </script>
+</body>
+</html>
